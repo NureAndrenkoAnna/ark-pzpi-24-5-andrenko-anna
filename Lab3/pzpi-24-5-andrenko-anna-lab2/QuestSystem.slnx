@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/QuestSystem.Api/QuestSystem.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/QuestSystem.Tests/QuestSystem.Tests.csproj" />
+  </Folder>
+</Solution>
