@@ -1,0 +1,23 @@
+# База даних PostgreSQL 18 для розробки та демонстрації.
+# Запуск: docker compose up -d
+services:
+  db:
+    image: postgres:18
+    container_name: questsystem-db
+    environment:
+      POSTGRES_DB: questsystem
+      POSTGRES_USER: quest
+      POSTGRES_PASSWORD: quest_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      # Образ PostgreSQL 18 зберігає дані в /var/lib/postgresql
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quest -d questsystem"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
