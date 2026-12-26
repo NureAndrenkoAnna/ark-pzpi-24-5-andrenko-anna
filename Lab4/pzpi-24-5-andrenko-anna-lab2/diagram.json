@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "author": "Андренко Анна",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-slide-switch", "id": "reed", "top": 226, "left": 185, "attrs": {} },
+    { "type": "wokwi-pushbutton", "id": "button", "top": 310, "left": 172, "attrs": { "color": "green", "label": "Кнопка" } },
+    { "type": "wokwi-mpu6050", "id": "imu", "top": 40, "left": 190, "attrs": {} },
+    { "type": "wokwi-rgb-led", "id": "led", "top": 60, "left": -170, "attrs": { "common": "cathode" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 150, "left": -110, "attrs": { "value": "220" } },
+    { "type": "wokwi-resistor", "id": "r2", "top": 180, "left": -110, "attrs": { "value": "220" } },
+    { "type": "wokwi-resistor", "id": "r3", "top": 210, "left": -110, "attrs": { "value": "220" } },
+    { "type": "wokwi-buzzer", "id": "buzzer", "top": 260, "left": -150, "attrs": { "volume": "0.1" } },
+    { "type": "wokwi-text", "id": "reedLabel", "top": 200, "left": 172, "attrs": { "text": "Геркон: ліворуч - закрито" } },
+    { "type": "wokwi-text", "id": "imuLabel", "top": 15, "left": 190, "attrs": { "text": "Датчик нахилу" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "reed:2", "esp:27", "blue", [] ],
+    [ "reed:1", "esp:GND.2", "black", [] ],
+    [ "button:1.l", "esp:26", "green", [] ],
+    [ "button:2.l", "esp:GND.2", "black", [] ],
+    [ "imu:VCC", "esp:3V3", "red", [] ],
+    [ "imu:GND", "esp:GND.2", "black", [] ],
+    [ "imu:SDA", "esp:21", "blue", [] ],
+    [ "imu:SCL", "esp:22", "gold", [] ],
+    [ "led:R", "r1:1", "red", [] ],
+    [ "led:G", "r2:1", "green", [] ],
+    [ "led:B", "r3:1", "blue", [] ],
+    [ "r1:2", "esp:25", "red", [] ],
+    [ "r2:2", "esp:33", "green", [] ],
+    [ "r3:2", "esp:32", "blue", [] ],
+    [ "led:COM", "esp:GND.1", "black", [] ],
+    [ "buzzer:2", "esp:18", "orange", [] ],
+    [ "buzzer:1", "esp:GND.1", "black", [] ]
+  ]
+}
