@@ -1,0 +1,1279 @@
+Міністерство освіти і науки України
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Кафедра програмної інженерії
+ЗВІТ
+з лабораторної роботи №4
+з дисципліни «Аналіз та рефакторинг коду»
+на тему: «Розробка IoT-клієнта (бізнес-логіки та функцій налаштування)»
+Тема проєкту: «Програмна система для організації та проведення квестів»
+Виконала:
+ст. гр. ПЗПІ-24-5
+Андренко Анна Сергіївна
+Перевірив:
+асистент кафедри ПІ
+Дашенков Дмитро Сергійович
+Харків 2026
+
+ЗМІСТ
+1 ЗАВДАННЯ – 3
+2 ОПИС ВИКОНАНОЇ РОБОТИ – 4
+  2.1 Призначення та апаратний склад IoT-станції – 4
+  2.2 UML-діаграма прецедентів – 5
+  2.3 Будова програмного забезпечення – 6
+  2.4 Математична обробка сигналів – 6
+  2.5 Бізнес-логіка станції – 8
+  2.6 Взаємодія із сервером – 9
+  2.7 Функції налаштування – 10
+  2.8 Перевірка роботи IoT-клієнта – 12
+ВИСНОВКИ – 18
+ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ – 19
+ДОДАТОК А Програмний код – 20
+
+1 ЗАВДАННЯ
+Метою лабораторної роботи є розроблення програмного забезпечення IoT-клієнта програмної системи для організації та проведення квестів: його бізнес-логіки, функцій налаштування та взаємодії із сервером.
+Відповідно до методичних вказівок [1] необхідно:
+1) розробити будову програмного забезпечення IoT-клієнта;
+2) створити UML-діаграму прецедентів для IoT-клієнта;
+3) розробити бізнес-логіку (математичну обробку пов’язаних із предметною областю даних) та функції налаштування IoT-клієнта;
+4) створити UML-діаграму діяльності для IoT-клієнта;
+5) створити програмну реалізацію бізнес-логіки та функцій налаштування;
+6) перевірити роботу IoT-клієнта;
+7) завантажити програмний код у репозиторій GitHub для лабораторних робіт у гілку main;
+8) оформити звіт відповідно до ДСТУ 3008:2015 [2], експортувати його у формат PDF і в простий текстовий файл з кодуванням UTF-8.
+Лабораторна робота продовжує лабораторні роботи №2 і №3, у яких створено серверну частину системи. Прикладний програмний інтерфейс і структура бази даних у цій роботі не змінювалися.
+
+2 ОПИС ВИКОНАНОЇ РОБОТИ
+
+2.1 Призначення та апаратний склад IoT-станції
+IoT-клієнтом системи є станція квесту на базі мікроконтролера ESP32. Вона вбудовується в реквізит, наприклад у скриньку, і розпізнає дії гравців: відкривання, натискання кнопки та нахил. Послідовність цих дій станція передає серверу, який перевіряє її та нараховує бали команді.
+Відповідно до документа Vision & Scope [3] станція працює в симуляторі Wokwi [4], оскільки фізичної плати ESP32 у проєкті немає. Схему наведено на рисунку 2.1, а призначення виводів – у таблиці 2.1. Геркон, який реагує на магніт у кришці скриньки, у симуляторі замінено перемикачем.
+[Рисунок 2.1 – Схема IoT-станції в симуляторі Wokwi]
+Таблиця 2.1 – Під’єднання компонентів до плати ESP32
+Компонент | Виводи | Призначення
+Геркон (перемикач) | GPIO 27 | розпізнавання відкривання скриньки
+Кнопка | GPIO 26 | розпізнавання натискання
+Акселерометр MPU-6050 | GPIO 21 (SDA), GPIO 22 (SCL) | вимірювання нахилу через шину I2C
+Трикольоровий світлодіод | GPIO 25, 33, 32 | відображення стану станції
+Зумер | GPIO 18 | звукові сигнали
+Стан станції гравці бачать за кольором світлодіода (таблиця 2.2). Кожну розпізнану дію та рішення сервера супроводжує звуковий сигнал.
+Таблиця 2.2 – Відображення стану станції
+Світлодіод | Стан
+блимає червоним | немає зв’язку із сервером
+блимає синім | станцію не прив’язано або сесія не триває
+синій | станція очікує команду
+жовтий | команда розпочала завдання, станція приймає дії
+швидко блимає жовтим | подія очікує на рішення сервера
+зелений або червоний протягом 3 с | завдання зараховано або подію відхилено
+
+2.2 UML-діаграма прецедентів
+Прецеденти IoT-станції наведено на рисунку 2.2. Гравець виконує дії з реквізитом і отримує світлові та звукові сигнали. Організатор налаштовує зв’язок і чутливість станції, калібрує її та переглядає стан. Сервер надає станції завдання й приймає події.
+[Рисунок 2.2 – UML-діаграма прецедентів IoT-клієнта]
+Прецедент «Повторити надсилання після втрати зв’язку» розширює надсилання події, оскільки виконується лише за відсутності відповіді сервера. Кожна зміна налаштувань включає перевірку значення та збереження в енергонезалежній пам’яті.
+
+2.3 Будова програмного забезпечення
+Програмне забезпечення написано мовою C++ з використанням ядра Arduino для ESP32 [5]. Його поділено на модулі, призначення яких наведено в таблиці 2.3.
+Таблиця 2.3 – Модулі програмного забезпечення IoT-клієнта
+Модуль | Призначення
+signal_processing | фільтрування сигналу, обчислення кута нахилу, усунення брязкоту контактів, калібрування
+station_controller | стан станції та формування послідовності дій
+protocol | формат запитів і відповідей, ключ події, затримка повторного надсилання
+settings | перелік налаштувань і перевірка їхніх значень
+console | команди послідовного порту
+settings_store | збереження налаштувань в енергонезалежній пам’яті
+server_link | підключення до Wi-Fi та обмін із сервером через HTTPS
+board | датчики, світлодіод і зумер
+sketch | основний цикл програми
+Перші п’ять модулів не залежать від бібліотек Arduino. Завдяки цьому бізнес-логіку можна перевіряти автоматичними тестами на комп’ютері, без плати та симулятора.
+Обмін із сервером може тривати кілька секунд, тому він виконується в окремій задачі операційної системи FreeRTOS на іншому ядрі процесора. Основний цикл у цей час продовжує опитувати датчики кожні 10 мс, і дії гравців не втрачаються. Задачі обмінюються повідомленнями через черги.
+
+2.4 Математична обробка сигналів
+Покази акселерометра містять шум і короткочасні коливання, тому спочатку їх згладжує фільтр нижніх частот першого порядку (формула (2.1)):
+y[n] = y[n−1] + Δt / (τ + Δt) · (x[n] − y[n−1])   (2.1)
+де yₙ – згладжене значення;
+xₙ – поточний вимір;
+Δt – період опитування, 10 мс;
+τ – стала часу фільтра, за замовчуванням 100 мс.
+Нерухомий акселерометр показує напрям сили тяжіння. Кут нахилу визначається як кут між поточним вектором прискорення та опорним вектором (формула (2.2)):
+θ = arccos((a · g) / (|a| · |g|))   (2.2)
+де θ – кут нахилу;
+a – згладжений вектор прискорення;
+g – опорний вектор, отриманий під час калібрування.
+Нахил зараховується, якщо кут не менший за поріг протягом заданого часу (за замовчуванням 35° і 300 мс). Стан скасовується, коли кут стає на 10° меншим за поріг. Такий гістерезис запобігає повторним спрацюванням на межі порога. Виміри, модуль яких виходить за межі від 0,5 до 1,5 g, відкидаються, оскільки вони свідчать про поштовх, а не про нахил (додаток А, А.1):
+ 56 bool TiltDetector::update(const Vector3& sample, uint32_t nowMs, float periodMs, const Parameters& parameters) {
+ 57   const float gravity = sample.length();
+ 58   if (gravity < MIN_GRAVITY_G || gravity > MAX_GRAVITY_G) return false;
+ 59 
+ 60   angle_ = angleBetween(filter_.update(sample, periodMs, parameters.filterMs), reference_);
+ 61   const float limit =
+ 62       tilted_.state() ? parameters.thresholdDegrees - HYSTERESIS_DEGREES : parameters.thresholdDegrees;
+ 63   return tilted_.update(angle_ >= limit, nowMs, parameters.holdMs) && tilted_.state();
+ 64 }
+Наприклад, під час перевірки (рисунок 2.6) на датчику встановлено прискорення 0,95 g за віссю X і 0,25 g за віссю Z, а опорний вектор дорівнював (0; 0; 1). Тоді θ = arccos(0,25 / 0,982) = 75,3°. Це більше за встановлений поріг 50°, тому станція зарахувала нахил.
+Опорне положення визначається калібруванням як середнє 100 вимірів. Щоб не прийняти рухомий реквізит за нерухомий, обчислюється середньоквадратичне відхилення (формула (2.3)):
+σ = sqrt(1/N · Σ |a[i] − g|²), i = 1…N   (2.3)
+де σ – середньоквадратичне відхилення;
+N – кількість вимірів, 100;
+aᵢ – i-й вимір;
+g – середнє значення вимірів.
+Якщо відхилення перевищує 0,05 g, калібрування повторюється. Середнє та відхилення обчислюються алгоритмом Велфорда, який не потребує зберігання всіх вимірів у пам’яті.
+Контакти геркона й кнопки під час перемикання кілька разів замикаються та розмикаються. Клас Debouncer приймає новий стан лише після того, як він не змінювався 40 мс, тому одне натискання не зараховується кілька разів.
+
+2.5 Бізнес-логіка станції
+Послідовність роботи станції наведено на рисунку 2.3. Станція періодично запитує в сервера своє завдання, стан сесії та активну команду. Дії приймаються лише тоді, коли сесія триває, а команда розпочала завдання.
+Стан станції та послідовність дій зберігає клас StationController (додаток А, А.2). Дія додається до послідовності, якщо станція працює з командою та ще не виконано потрібну кількість дій:
+ 62 bool StationController::onAction(Action action, uint32_t nowMs) {
+ 63   if (state() != StationState::Collecting || actions_.size() >= expectedLength()) return false;
+ 64   actions_.push_back(action);
+ 65   lastActionMs_ = nowMs;
+ 66   return true;
+ 67 }
+Станція не перевіряє, чи правильна послідовність: це робить лише сервер. Завдяки цьому помилкові спроби потрапляють до журналу та враховуються в аналізі складності станції, створеному в лабораторній роботі №3 [6]. Після помилки команда може спробувати ще раз. Якщо пауза між діями перевищує заданий час, незавершена послідовність скидається.
+[Рисунок 2.3 – UML-діаграма діяльності IoT-клієнта]
+
+2.6 Взаємодія із сервером
+Станція використовує два методи прикладного програмного інтерфейсу: GET /api/devices/me/config для отримання завдання та POST /api/events для надсилання події. Дані передаються через HTTPS у форматі JSON, для роботи з яким використано бібліотеку ArduinoJson [7]. Станція автентифікується за ключем доступу в заголовку X-Device-Key. Приклад тіла запиту:
+  1 {
+  2   "idempotencyKey": "dev:01a2af82-0518-75c9-86fd-31c477e215c5:2964666a:2",
+  3   "type": "DeviceActionDetected",
+  4   "payload": { "sequence": "open,press,tilt" },
+  5   "occurredAt": "2026-12-26T00:44:05Z"
+  6 }
+Ключ події складається з ідентифікатора пристрою, номера запуску та порядкового номера. Номер запуску поєднує випадкове число з часом сервера, тому ключі не повторюються після перезапуску станції. Якщо відповідь сервера втрачено, станція надсилає ту саму подію з тим самим ключем, і бали не нараховуються двічі.
+Затримка перед повторним надсиланням зростає з кожною невдалою спробою (формула (2.4)):
+t[n] = k · min(60; 2^n)   (2.4)
+де tₙ – затримка, с;
+n – кількість попередніх невдалих спроб;
+k – випадковий коефіцієнт від 0,8 до 1,2.
+Випадковий коефіцієнт розподіляє в часі запити кількох станцій після відновлення сервера. Повторне надсилання виконується, якщо немає зв’язку або сервер повернув код 408, 429 чи 5xx. Решта кодів 4xx означає остаточну відмову. Правила реалізовано в модулі protocol (додаток А, А.3).
+Сертифікат сервера станція перевіряє за переліком кореневих сертифікатів ESP-IDF [8]. Незахищені адреси HTTP не приймаються, оскільки з кожним запитом передається ключ доступу. Під час перевірки в симуляторі з’єднання з підписами ECDSA розривалося, імовірно через тривалі обчислення. Тому для станції вибрано набори шифрів ECDHE-RSA: ESP32 має апаратний прискорювач для RSA. За вимірюваннями в емуляторі QEMU перевірка одного підпису RSA-2048 триває 6 мс, а ECDSA P-256 – 129 мс.
+
+2.7 Функції налаштування
+Станцію налаштовують командами через послідовний порт. Команда help показує довідку, show – налаштування, status – стан станції та датчиків, set змінює налаштування, calibrate запам’ятовує опорне положення, reset повертає початкові значення, restart перезапускає станцію. Налаштування наведено в таблиці 2.4.
+Таблиця 2.4 – Налаштування IoT-станції
+Назва | Призначення | Допустимі значення | Початкове значення
+ssid | назва мережі Wi-Fi | до 32 байтів | Wokwi-GUEST
+password | пароль Wi-Fi | порожньо або 8–63 байти | порожньо
+server | адреса сервера | адреса HTTPS | адреса-заглушка
+key | ключ доступу станції | починається з dk_ | порожньо
+lang | мова повідомлень | uk, en | uk
+tilt | поріг нахилу, градуси | 15–80 | 35
+hold | час утримання нахилу, мс | 50–3000 | 300
+debounce | час заспокоєння контактів, мс | 5–500 | 40
+filter | стала часу фільтра, мс | 0–2000 | 100
+timeout | найбільша пауза між діями, с | 3–120 | 15
+poll | період запиту завдання, с | 1–60 | 3
+Перелік налаштувань описано таблицями, у яких для кожного задано назву, поле та правило перевірки. Тому збереження, виведення та зміна всіх налаштувань використовують один і той самий код (додаток А, А.4). Неправильне значення не застосовується:
+ 64 SetStatus applySetting(Settings& settings, const std::string& name, const std::string& value) {
+ 65   for (const auto& item : NUMERIC_SETTINGS) {
+ 66     if (name != item.name) continue;
+ 67     long number = 0;
+ 68     if (!parseInteger(value, number) || number < item.minimum || number > item.maximum) return SetStatus::InvalidValue;
+ 69     settings.*item.field = static_cast<int>(number);
+ 70     return SetStatus::Changed;
+ 71   }
+Зміни діють одразу, без перезапуску. Налаштування та опорне положення зберігаються в енергонезалежній пам’яті. Ключ доступу й пароль Wi-Fi у консолі частково приховано. Повідомлення станції виводяться українською або англійською мовою; мова також передається серверу в заголовку Accept-Language, щоб пояснення відмов надходили тією самою мовою.
+
+2.8 Перевірка роботи IoT-клієнта
+Бізнес-логіку перевірено 24 автоматичними тестами, які виконуються на комп’ютері без плати. Вони охоплюють фільтр, обчислення кута, гістерезис, усунення брязкоту контактів, калібрування, стани станції, формат запитів, затримки повторного надсилання та перевірку налаштувань. Усі тести виконано успішно.
+Далі перевірено взаємодію станції в симуляторі Wokwi із сервером з лабораторної роботи №3. Публічну HTTPS-адресу локального сервера надав Cloudflare Tunnel [9]. Wokwi не підтримує Bluetooth, тому про початок завдання серверу повідомляв не телефон гравця, а допоміжна сторінка station-demo.html. Вона виконує через прикладний програмний інтерфейс дії організатора та гравців.
+Прошивку зібрано на ядрі Arduino 3.3.0 і завантажено в симулятор готовим файлом. З ядром 4.0.0, яке Wokwi використовує для збирання, код компілюється, але обчислення цифрового підпису під час перевірки не завершувалися.
+Функції налаштування перевірено командами set і show (рисунок 2.4). Значення 50 для порога нахилу збережено, а значення 500 відхилено, оскільки воно виходить за допустимі межі. Ключ доступу в переліку приховано.
+[Рисунок 2.4 – Зміна та перегляд налаштувань станції]
+Для перевірки бізнес-логіки команда «Альфа» спочатку виконала дії в неправильному порядку: натиснула кнопку, відкрила скриньку та нахилила її. Сервер відхилив подію, а станція залишилася доступною для нової спроби (рисунок 2.5).
+[Рисунок 2.5 – Відхилення неправильної послідовності дій]
+Після виконання дій у порядку «відкрити, натиснути, нахилити» сервер зарахував завдання та нарахував команді 150 балів (рисунок 2.6).
+[Рисунок 2.6 – Зарахування правильної послідовності дій]
+Без ключа доступу сервер повертає станції код 401, і вона не отримує завдання (рисунок 2.7).
+[Рисунок 2.7 – Відмова станції без ключа доступу]
+Роботу за відсутності зв’язку перевірено на команді «Бета». Після початку завдання станцію перемкнуто на неіснуючу мережу Wi-Fi. Станція продовжила приймати дії та зберегла подію для надсилання (рисунок 2.8).
+[Рисунок 2.8 – Виконання дій без зв’язку із сервером]
+Після повернення назви мережі станція підключилася до сервера та доставила збережену подію, за яку команда отримала 150 балів (рисунок 2.9). Обидві команди дійшли до фіналу, тому сервер завершив сесію, і станція припинила приймати дії.
+[Рисунок 2.9 – Доставка події після відновлення зв’язку]
+Англійську локалізацію повідомлень наведено на рисунку 2.10. Команда status також показує стан датчиків: скриньку відкрито, кнопку відпущено, кут нахилу дорівнює 92,3°. Назву станції виведено українською, оскільки її було отримано від сервера до зміни мови.
+[Рисунок 2.10 – Повідомлення станції англійською мовою]
+Результати збігаються з журналом сервера (рисунок 2.11): він містить одну відхилену та дві прийняті дії на IoT-станції. Кожна команда отримала 150 балів, а подію, збережену без зв’язку, зараховано один раз.
+[Рисунок 2.11 – Рейтинг команд і журнал подій на сервері]
+Під час перевірки виявлено та виправлено помилку: якщо модуль Wi-Fi ще шукав мережу, нові параметри підключення не застосовувалися. Тепер перед зміною мережі попередня спроба підключення зупиняється.
+Реалізація має такі обмеження. Подія, яку сервер ще не підтвердив, зберігається в оперативній пам’яті та втрачається після вимкнення живлення. Взаємодію з телефоном через Bluetooth і роботу на фізичній платі не перевірено.
+
+ВИСНОВКИ
+У лабораторній роботі розроблено програмне забезпечення IoT-станції для програмної системи організації та проведення квестів. Створено UML-діаграму прецедентів і UML-діаграму діяльності IoT-клієнта.
+Станція розпізнає відкривання, натискання та нахил реквізиту. Математична обробка охоплює фільтрування сигналу акселерометра, обчислення кута відносно каліброваного положення, гістерезис, усунення брязкоту контактів і перевірку нерухомості за середньоквадратичним відхиленням. Правильність послідовності дій визначає сервер, тому в журналі зберігаються й помилкові спроби.
+Обмін із сервером виконується через HTTPS з перевіркою сертифіката. Унікальний ключ події та повторне надсилання зі зростанням затримки дають змогу доставити подію після втрати зв’язку без подвійного нарахування балів. Параметри зв’язку й чутливості змінюються під час роботи, перевіряються та зберігаються в енергонезалежній пам’яті.
+Роботу IoT-клієнта підтверджено 24 автоматичними тестами та проведенням сесії з двома командами в симуляторі Wokwi із сервером з лабораторної роботи №3. У лабораторній роботі №5 буде розгорнуто програмну систему та продемонстровано взаємодію її частин.
+
+ПЕРЕЛІК ДЖЕРЕЛ ПОСИЛАННЯ
+1. Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» для студентів усіх форм навчання спеціальності 121 «Інженерія програмного забезпечення» [Електронне видання] / упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+2. ДСТУ 3008:2015. Інформація та документація. Звіти у сфері науки і техніки. Структура та правила оформлювання. Київ : ДП «УкрНДНЦ», 2016.
+3. Андренко А. С. Vision and Scope Document. Програмна система для організації та проведення квестів. Версія 1.0. Харків : ХНУРЕ, 2026.
+4. ESP32 Simulation. Wokwi Docs. URL: https://docs.wokwi.com/guides/esp32 (дата звернення: 26.12.2026).
+5. Arduino core for the ESP32. Espressif Systems. URL: https://github.com/espressif/arduino-esp32 (дата звернення: 26.12.2026).
+6. Андренко А. С. Звіт з лабораторної роботи №3 з дисципліни «Аналіз та рефакторинг коду». Харків : ХНУРЕ, 2026.
+7. ArduinoJson. URL: https://github.com/bblanchon/ArduinoJson (дата звернення: 26.12.2026).
+8. ESP x509 Certificate Bundle. ESP-IDF Programming Guide. URL: https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/protocols/esp_crt_bundle.html (дата звернення: 26.12.2026).
+9. Quick Tunnels. Cloudflare Docs. URL: https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/ (дата звернення: 26.12.2026).
+
+ДОДАТОК А Програмний код
+
+А.1 Обробка сигналів датчиків (файл signal_processing.cpp)
+  1 #include "signal_processing.h"
+  2 
+  3 #include <algorithm>
+  4 #include <cmath>
+  5 
+  6 namespace {
+  7 constexpr float RADIANS_TO_DEGREES = 57.29578F;
+  8 // Нахил скасовується за меншого кута, ніж починається: на межі порога стан не «тремтить»
+  9 constexpr float HYSTERESIS_DEGREES = 10.0F;
+ 10 // Нерухомий датчик показує близько 1 g; значно інше значення означає поштовх, а не нахил
+ 11 constexpr float MIN_GRAVITY_G = 0.5F;
+ 12 constexpr float MAX_GRAVITY_G = 1.5F;
+ 13 }  // namespace
+ 14 
+ 15 float Vector3::dot(const Vector3& other) const { return x * other.x + y * other.y + z * other.z; }
+ 16 
+ 17 float Vector3::length() const { return std::sqrt(dot(*this)); }
+ 18 
+ 19 float angleBetween(const Vector3& a, const Vector3& b) {
+ 20   const float lengths = a.length() * b.length();
+ 21   if (lengths <= 0) return 0;
+ 22   // Через похибку округлення відношення може трохи вийти за межі [-1; 1]
+ 23   const float cosine = std::clamp(a.dot(b) / lengths, -1.0F, 1.0F);
+ 24   return std::acos(cosine) * RADIANS_TO_DEGREES;
+ 25 }
+ 26 
+ 27 Vector3 LowPassFilter::update(const Vector3& sample, float periodMs, float timeConstantMs) {
+ 28   if (!initialized_) {
+ 29     value_ = sample;
+ 30     initialized_ = true;
+ 31     return value_;
+ 32   }
+ 33   const float alpha = periodMs / (timeConstantMs + periodMs);
+ 34   value_.x += alpha * (sample.x - value_.x);
+ 35   value_.y += alpha * (sample.y - value_.y);
+ 36   value_.z += alpha * (sample.z - value_.z);
+ 37   return value_;
+ 38 }
+ 39 
+ 40 bool Debouncer::update(bool raw, uint32_t nowMs, uint32_t holdMs) {
+ 41   if (raw != candidate_) {
+ 42     candidate_ = raw;
+ 43     candidateSinceMs_ = nowMs;
+ 44   }
+ 45   // Різниця беззнакових чисел правильна й після переповнення лічильника мілісекунд
+ 46   if (candidate_ == stable_ || nowMs - candidateSinceMs_ < holdMs) return false;
+ 47   stable_ = candidate_;
+ 48   return true;
+ 49 }
+ 50 
+ 51 void TiltDetector::setReference(const Vector3& gravity) {
+ 52   reference_ = gravity;
+ 53   filter_.reset();
+ 54 }
+ 55 
+ 56 bool TiltDetector::update(const Vector3& sample, uint32_t nowMs, float periodMs, const Parameters& parameters) {
+ 57   const float gravity = sample.length();
+ 58   if (gravity < MIN_GRAVITY_G || gravity > MAX_GRAVITY_G) return false;
+ 59 
+ 60   angle_ = angleBetween(filter_.update(sample, periodMs, parameters.filterMs), reference_);
+ 61   const float limit =
+ 62       tilted_.state() ? parameters.thresholdDegrees - HYSTERESIS_DEGREES : parameters.thresholdDegrees;
+ 63   return tilted_.update(angle_ >= limit, nowMs, parameters.holdMs) && tilted_.state();
+ 64 }
+ 65 
+ 66 Calibrator::Status Calibrator::add(const Vector3& sample) {
+ 67   // Алгоритм Велфорда: середнє й розсіювання обчислюються без зберігання всіх вимірів
+ 68   ++count_;
+ 69   const Vector3 before{sample.x - mean_.x, sample.y - mean_.y, sample.z - mean_.z};
+ 70   mean_.x += before.x / count_;
+ 71   mean_.y += before.y / count_;
+ 72   mean_.z += before.z / count_;
+ 73   const Vector3 after{sample.x - mean_.x, sample.y - mean_.y, sample.z - mean_.z};
+ 74   squaredDistance_ += before.dot(after);
+ 75 
+ 76   if (count_ < SAMPLES) return Status::Collecting;
+ 77   const bool stable = deviation() <= MAX_DEVIATION_G && mean_.length() >= MIN_GRAVITY_G;
+ 78   return stable ? Status::Ready : Status::Unstable;
+ 79 }
+ 80 
+ 81 float Calibrator::deviation() const { return count_ == 0 ? 0 : std::sqrt(squaredDistance_ / count_); }
+
+А.2 Стан станції та послідовність дій (файл station_controller.cpp)
+  1 #include "station_controller.h"
+  2 
+  3 #include <algorithm>
+  4 
+  5 namespace {
+  6 constexpr char SESSION_RUNNING[] = "Running";
+  7 constexpr char REASON_WRONG_SEQUENCE[] = "WrongSequence";
+  8 
+  9 /// Хеш FNV-1a.
+ 10 uint32_t hashOf(const std::string& text) {
+ 11   uint32_t hash = 2166136261U;
+ 12   for (const char symbol : text) hash = (hash ^ static_cast<uint8_t>(symbol)) * 16777619U;
+ 13   return hash;
+ 14 }
+ 15 }  // namespace
+ 16 
+ 17 const char* actionName(Action action) {
+ 18   switch (action) {
+ 19     case Action::Open:
+ 20       return "open";
+ 21     case Action::Press:
+ 22       return "press";
+ 23     case Action::Tilt:
+ 24       return "tilt";
+ 25   }
+ 26   return "";
+ 27 }
+ 28 
+ 29 StationState StationController::state() const {
+ 30   if (sending_) return StationState::Sending;
+ 31   const bool ready = !config_.stationId.empty() && config_.sessionStatus == SESSION_RUNNING;
+ 32   // Команда, яка вже почала завдання, може завершити дії й під час короткого обриву зв'язку
+ 33   if (ready && !config_.activeTeamId.empty()) return StationState::Collecting;
+ 34   if (!connected_) return StationState::Offline;
+ 35   return ready ? StationState::WaitingTeam : StationState::NotReady;
+ 36 }
+ 37 
+ 38 std::string StationController::collectedSequence() const {
+ 39   std::string sequence;
+ 40   for (const Action action : actions_) {
+ 41     if (!sequence.empty()) sequence += ',';
+ 42     sequence += actionName(action);
+ 43   }
+ 44   return sequence;
+ 45 }
+ 46 
+ 47 std::size_t StationController::expectedLength() const {
+ 48   // Якщо послідовність не задано, станцію активує будь-яка одна дія
+ 49   return std::max<std::size_t>(1, countActions(config_.expectedSequence));
+ 50 }
+ 51 
+ 52 void StationController::onConfig(const StationConfig& config) {
+ 53   const bool taskChanged = config.activeTeamId != config_.activeTeamId || config.stationId != config_.stationId ||
+ 54                            config.expectedSequence != config_.expectedSequence;
+ 55   if (taskChanged) actions_.clear();
+ 56   // Час сервера робить номер запуску унікальним, навіть якщо генератор випадкових чисел повторився
+ 57   if (config_.deviceId.empty()) bootId_ ^= hashOf(config.serverTimeUtc);
+ 58   config_ = config;
+ 59   connected_ = true;
+ 60 }
+ 61 
+ 62 bool StationController::onAction(Action action, uint32_t nowMs) {
+ 63   if (state() != StationState::Collecting || actions_.size() >= expectedLength()) return false;
+ 64   actions_.push_back(action);
+ 65   lastActionMs_ = nowMs;
+ 66   return true;
+ 67 }
+ 68 
+ 69 bool StationController::resetIfIdle(uint32_t nowMs, uint32_t timeoutMs) {
+ 70   if (sending_ || actions_.empty() || nowMs - lastActionMs_ < timeoutMs) return false;
+ 71   actions_.clear();
+ 72   return true;
+ 73 }
+ 74 
+ 75 std::optional<StationEvent> StationController::takeEvent(const std::string& occurredAt) {
+ 76   if (state() != StationState::Collecting || actions_.size() < expectedLength()) return std::nullopt;
+ 77   sending_ = true;
+ 78   return StationEvent{makeIdempotencyKey(config_.deviceId, bootId_, ++eventNumber_), collectedSequence(), occurredAt};
+ 79 }
+ 80 
+ 81 void StationController::onEventResult(const EventResult& result) {
+ 82   sending_ = false;
+ 83   actions_.clear();
+ 84   // Після помилки в послідовності команда пробує ще раз; в інших випадках завдання для неї завершено,
+ 85   // а нову команду станція дізнається з наступних налаштувань
+ 86   if (result.reason != REASON_WRONG_SEQUENCE) config_.activeTeamId.clear();
+ 87 }
+
+А.3 Обмін даними із сервером (файл protocol.cpp)
+  1 #include "protocol.h"
+  2 
+  3 #include <ArduinoJson.h>
+  4 
+  5 #include <algorithm>
+  6 #include <cstdio>
+  7 
+  8 namespace {
+  9 constexpr uint32_t BASE_DELAY_MS = 1000;
+ 10 constexpr uint32_t MAX_DELAY_MS = 60000;
+ 11 constexpr unsigned MAX_DOUBLINGS = 6;  // 2^6 с уже більше за найбільшу затримку
+ 12 constexpr float JITTER = 0.2F;
+ 13 
+ 14 constexpr int HTTP_REQUEST_TIMEOUT = 408;
+ 15 constexpr int HTTP_TOO_MANY_REQUESTS = 429;
+ 16 
+ 17 /// Текст поля або порожній рядок, якщо поля немає чи воно null.
+ 18 std::string textOf(JsonVariantConst value) { return value.is<const char*>() ? value.as<const char*>() : ""; }
+ 19 }  // namespace
+ 20 
+ 21 DeliveryStatus classifyResponse(int httpCode) {
+ 22   if (httpCode >= 200 && httpCode < 300) return DeliveryStatus::Delivered;
+ 23   const bool temporary = httpCode == HTTP_REQUEST_TIMEOUT || httpCode == HTTP_TOO_MANY_REQUESTS;
+ 24   // Решта кодів 4xx означає помилку в самому запиті; від'ємні коди HTTPClient – відсутність зв'язку
+ 25   return httpCode >= 400 && httpCode < 500 && !temporary ? DeliveryStatus::Refused : DeliveryStatus::Retry;
+ 26 }
+ 27 
+ 28 uint32_t retryDelayMs(unsigned attempt, float randomUnit) {
+ 29   const uint32_t delay = std::min(MAX_DELAY_MS, BASE_DELAY_MS << std::min(attempt, MAX_DOUBLINGS));
+ 30   const float factor = 1.0F + JITTER * (2.0F * randomUnit - 1.0F);
+ 31   return static_cast<uint32_t>(static_cast<float>(delay) * factor);
+ 32 }
+ 33 
+ 34 std::string makeIdempotencyKey(const std::string& deviceId, uint32_t bootId, uint32_t number) {
+ 35   char suffix[24];
+ 36   std::snprintf(suffix, sizeof(suffix), ":%08lx:%lu", static_cast<unsigned long>(bootId),
+ 37                 static_cast<unsigned long>(number));
+ 38   return "dev:" + deviceId + suffix;
+ 39 }
+ 40 
+ 41 std::string buildEventBody(const StationEvent& event) {
+ 42   JsonDocument document;
+ 43   document["idempotencyKey"] = event.idempotencyKey;
+ 44   document["type"] = "DeviceActionDetected";
+ 45   document["payload"]["sequence"] = event.sequence;
+ 46   if (!event.occurredAt.empty()) document["occurredAt"] = event.occurredAt;
+ 47   std::string body;
+ 48   serializeJson(document, body);
+ 49   return body;
+ 50 }
+ 51 
+ 52 bool parseConfig(const std::string& json, StationConfig& config) {
+ 53   JsonDocument document;
+ 54   if (deserializeJson(document, json) || !document["deviceId"].is<const char*>()) return false;
+ 55   config.deviceId = textOf(document["deviceId"]);
+ 56   config.sessionStatus = textOf(document["sessionStatus"]);
+ 57   config.stationId = textOf(document["stationId"]);
+ 58   config.stationTitle = textOf(document["stationTitle"]);
+ 59   config.expectedSequence = textOf(document["deviceActionSequence"]);
+ 60   config.activeTeamId = textOf(document["activeTeamId"]);
+ 61   config.serverTimeUtc = textOf(document["serverTimeUtc"]);
+ 62   return true;
+ 63 }
+ 64 
+ 65 bool parseEventResult(const std::string& json, EventResult& result) {
+ 66   JsonDocument document;
+ 67   if (deserializeJson(document, json) || !document["event"]["result"].is<const char*>()) return false;
+ 68   const JsonObjectConst event = document["event"];
+ 69   result.accepted = textOf(event["result"]) == "Accepted";
+ 70   result.duplicate = document["duplicate"] | false;
+ 71   result.points = event["pointsDelta"] | 0;
+ 72   result.reason = textOf(event["reason"]);
+ 73   result.reasonText = textOf(event["reasonText"]);
+ 74   return true;
+ 75 }
+ 76 
+ 77 EventResult parseProblem(const std::string& json, int httpCode) {
+ 78   EventResult result;
+ 79   JsonDocument document;
+ 80   if (!deserializeJson(document, json)) {
+ 81     result.reason = textOf(document["code"]);
+ 82     result.reasonText = textOf(document["title"]);
+ 83   }
+ 84   if (result.reason.empty()) result.reason = "HTTP " + std::to_string(httpCode);
+ 85   return result;
+ 86 }
+ 87 
+ 88 std::size_t countActions(const std::string& sequence) {
+ 89   std::size_t count = 0;
+ 90   bool insideAction = false;
+ 91   for (const char symbol : sequence) {
+ 92     if (symbol == ',') {
+ 93       insideAction = false;
+ 94     } else if (symbol != ' ' && !insideAction) {
+ 95       insideAction = true;
+ 96       ++count;
+ 97     }
+ 98   }
+ 99   return count;
+100 }
+
+А.4 Налаштування та їх перевірка (файл settings.cpp)
+  1 #include "settings.h"
+  2 
+  3 #include <cstdlib>
+  4 
+  5 #include "config.h"
+  6 
+  7 namespace {
+  8 constexpr std::size_t MAX_SSID_LENGTH = 32;
+  9 constexpr std::size_t MIN_WIFI_PASSWORD_LENGTH = 8;
+ 10 constexpr std::size_t MAX_WIFI_PASSWORD_LENGTH = 63;
+ 11 constexpr std::size_t VISIBLE_SECRET_CHARS = 5;
+ 12 constexpr char HTTPS_PREFIX[] = "https://";
+ 13 constexpr std::size_t HTTPS_PREFIX_LENGTH = sizeof(HTTPS_PREFIX) - 1;
+ 14 constexpr char DEVICE_KEY_PREFIX[] = "dk_";
+ 15 
+ 16 bool isSsid(const std::string& value) { return !value.empty() && value.size() <= MAX_SSID_LENGTH; }
+ 17 
+ 18 bool isWifiPassword(const std::string& value) {
+ 19   return value.empty() || (value.size() >= MIN_WIFI_PASSWORD_LENGTH && value.size() <= MAX_WIFI_PASSWORD_LENGTH);
+ 20 }
+ 21 
+ 22 // Ключ пристрою передається в кожному запиті, тому незахищений HTTP не дозволено
+ 23 bool isServerUrl(const std::string& value) {
+ 24   return value.size() > HTTPS_PREFIX_LENGTH && value.compare(0, HTTPS_PREFIX_LENGTH, HTTPS_PREFIX) == 0 &&
+ 25          value.find(' ') == std::string::npos;
+ 26 }
+ 27 
+ 28 bool isDeviceKey(const std::string& value) {
+ 29   return value.rfind(DEVICE_KEY_PREFIX, 0) == 0 && value.find(' ') == std::string::npos;
+ 30 }
+ 31 
+ 32 bool isLanguage(const std::string& value) { return value == "uk" || value == "en"; }
+ 33 
+ 34 bool parseInteger(const std::string& text, long& result) {
+ 35   char* end = nullptr;
+ 36   result = std::strtol(text.c_str(), &end, 10);
+ 37   return !text.empty() && *end == '\0';
+ 38 }
+ 39 }  // namespace
+ 40 
+ 41 const NumericSetting NUMERIC_SETTINGS[6] = {
+ 42     {"tilt", &Settings::tiltDegrees, 15, 80},       {"hold", &Settings::tiltHoldMs, 50, 3000},
+ 43     {"debounce", &Settings::debounceMs, 5, 500},    {"filter", &Settings::filterMs, 0, 2000},
+ 44     {"timeout", &Settings::sequenceTimeoutS, 3, 120}, {"poll", &Settings::pollS, 1, 60},
+ 45 };
+ 46 
+ 47 const TextSetting TEXT_SETTINGS[5] = {
+ 48     {"ssid", &Settings::wifiSsid, isSsid, false},
+ 49     {"password", &Settings::wifiPassword, isWifiPassword, true},
+ 50     {"server", &Settings::serverUrl, isServerUrl, false},
+ 51     {"key", &Settings::deviceKey, isDeviceKey, true},
+ 52     {"lang", &Settings::language, isLanguage, false},
+ 53 };
+ 54 
+ 55 Settings Settings::withDefaults() {
+ 56   Settings settings;
+ 57   settings.wifiSsid = defaults::WIFI_SSID;
+ 58   settings.wifiPassword = defaults::WIFI_PASSWORD;
+ 59   settings.serverUrl = defaults::SERVER_URL;
+ 60   settings.deviceKey = defaults::DEVICE_KEY;
+ 61   return settings;
+ 62 }
+ 63 
+ 64 SetStatus applySetting(Settings& settings, const std::string& name, const std::string& value) {
+ 65   for (const auto& item : NUMERIC_SETTINGS) {
+ 66     if (name != item.name) continue;
+ 67     long number = 0;
+ 68     if (!parseInteger(value, number) || number < item.minimum || number > item.maximum) return SetStatus::InvalidValue;
+ 69     settings.*item.field = static_cast<int>(number);
+ 70     return SetStatus::Changed;
+ 71   }
+ 72   for (const auto& item : TEXT_SETTINGS) {
+ 73     if (name != item.name) continue;
+ 74     if (!item.isValid(value)) return SetStatus::InvalidValue;
+ 75     settings.*item.field = value;
+ 76     return SetStatus::Changed;
+ 77   }
+ 78   return SetStatus::UnknownName;
+ 79 }
+ 80 
+ 81 std::string maskSecret(const std::string& value) {
+ 82   if (value.empty()) return "-";
+ 83   return value.size() <= VISIBLE_SECRET_CHARS * 2 ? "***" : value.substr(0, VISIBLE_SECRET_CHARS) + "***";
+ 84 }
+
+А.5 Збереження налаштувань (файл settings_store.cpp)
+  1 #include "settings_store.h"
+  2 
+  3 #include <Arduino.h>
+  4 #include <Preferences.h>
+  5 
+  6 namespace {
+  7 constexpr char SETTINGS_SPACE[] = "settings";
+  8 constexpr char CALIBRATION_SPACE[] = "calibration";
+  9 constexpr char REFERENCE_KEY[] = "reference";
+ 10 
+ 11 /// Звільняє м'ютекс автоматично під час виходу з блоку.
+ 12 class Lock {
+ 13  public:
+ 14   explicit Lock(void* mutex) : mutex_(static_cast<SemaphoreHandle_t>(mutex)) { xSemaphoreTake(mutex_, portMAX_DELAY); }
+ 15   ~Lock() { xSemaphoreGive(mutex_); }
+ 16   Lock(const Lock&) = delete;
+ 17   Lock& operator=(const Lock&) = delete;
+ 18 
+ 19  private:
+ 20   SemaphoreHandle_t mutex_;
+ 21 };
+ 22 }  // namespace
+ 23 
+ 24 void SettingsStore::begin() {
+ 25   mutex_ = xSemaphoreCreateMutex();
+ 26   Settings settings = Settings::withDefaults();
+ 27   Preferences memory;
+ 28   // За першого запуску простору імен ще немає: залишаються початкові значення
+ 29   if (memory.begin(SETTINGS_SPACE, true)) {
+ 30     for (const auto& item : NUMERIC_SETTINGS) {
+ 31       if (memory.isKey(item.name)) applySetting(settings, item.name, std::to_string(memory.getInt(item.name)));
+ 32     }
+ 33     for (const auto& item : TEXT_SETTINGS) {
+ 34       if (memory.isKey(item.name)) applySetting(settings, item.name, memory.getString(item.name).c_str());
+ 35     }
+ 36     memory.end();
+ 37   }
+ 38   replaceCurrent(settings);
+ 39 }
+ 40 
+ 41 Settings SettingsStore::current() const {
+ 42   const Lock lock(mutex_);
+ 43   return settings_;
+ 44 }
+ 45 
+ 46 void SettingsStore::save(const Settings& settings) {
+ 47   Preferences memory;
+ 48   memory.begin(SETTINGS_SPACE, false);
+ 49   for (const auto& item : NUMERIC_SETTINGS) memory.putInt(item.name, settings.*item.field);
+ 50   for (const auto& item : TEXT_SETTINGS) memory.putString(item.name, (settings.*item.field).c_str());
+ 51   memory.end();
+ 52   replaceCurrent(settings);
+ 53 }
+ 54 
+ 55 void SettingsStore::reset() {
+ 56   for (const char* space : {SETTINGS_SPACE, CALIBRATION_SPACE}) {
+ 57     Preferences memory;
+ 58     memory.begin(space, false);
+ 59     memory.clear();
+ 60     memory.end();
+ 61   }
+ 62   replaceCurrent(Settings::withDefaults());
+ 63 }
+ 64 
+ 65 std::optional<Vector3> SettingsStore::loadReference() const {
+ 66   Preferences memory;
+ 67   if (!memory.begin(CALIBRATION_SPACE, true)) return std::nullopt;
+ 68   Vector3 reference;
+ 69   const bool found = memory.getBytes(REFERENCE_KEY, &reference, sizeof(reference)) == sizeof(reference);
+ 70   memory.end();
+ 71   return found ? std::optional<Vector3>(reference) : std::nullopt;
+ 72 }
+ 73 
+ 74 void SettingsStore::saveReference(const Vector3& reference) {
+ 75   Preferences memory;
+ 76   memory.begin(CALIBRATION_SPACE, false);
+ 77   memory.putBytes(REFERENCE_KEY, &reference, sizeof(reference));
+ 78   memory.end();
+ 79 }
+ 80 
+ 81 void SettingsStore::replaceCurrent(const Settings& settings) {
+ 82   const Lock lock(mutex_);
+ 83   settings_ = settings;
+ 84 }
+
+А.6 Команди консолі (файл console.cpp)
+  1 #include "console.h"
+  2 
+  3 namespace {
+  4 constexpr std::size_t MAX_LINE_LENGTH = 200;
+  5 constexpr char SPACES[] = " \t";
+  6 
+  7 /// Відокремлює перше слово; у rest залишається решта рядка без крайніх пробілів.
+  8 std::string takeWord(std::string& rest) {
+  9   const auto start = rest.find_first_not_of(SPACES);
+ 10   if (start == std::string::npos) {
+ 11     rest.clear();
+ 12     return "";
+ 13   }
+ 14   const auto end = rest.find_first_of(SPACES, start);
+ 15   const std::string word = rest.substr(start, end == std::string::npos ? std::string::npos : end - start);
+ 16   const auto next = end == std::string::npos ? std::string::npos : rest.find_first_not_of(SPACES, end);
+ 17   rest = next == std::string::npos ? "" : rest.substr(next, rest.find_last_not_of(SPACES) - next + 1);
+ 18   return word;
+ 19 }
+ 20 }  // namespace
+ 21 
+ 22 ConsoleCommand parseCommand(const std::string& line) {
+ 23   using Type = ConsoleCommand::Type;
+ 24   static constexpr struct {
+ 25     const char* word;
+ 26     Type type;
+ 27   } COMMANDS[] = {
+ 28       {"help", Type::Help},           {"show", Type::Show},   {"status", Type::Status},   {"set", Type::Set},
+ 29       {"calibrate", Type::Calibrate}, {"reset", Type::Reset}, {"restart", Type::Restart},
+ 30   };
+ 31 
+ 32   ConsoleCommand command;
+ 33   std::string rest = line;
+ 34   const std::string word = takeWord(rest);
+ 35   for (const auto& item : COMMANDS) {
+ 36     if (word == item.word) command.type = item.type;
+ 37   }
+ 38   if (command.type == Type::Set) {
+ 39     command.name = takeWord(rest);
+ 40     command.value = rest;
+ 41     if (command.name.empty()) command.type = Type::Unknown;
+ 42   }
+ 43   return command;
+ 44 }
+ 45 
+ 46 std::string helpText(const Settings& settings) {
+ 47   if (settings.isUkrainian()) {
+ 48     return "Команди:\n"
+ 49            "  show                   показати налаштування\n"
+ 50            "  status                 стан станції та датчиків\n"
+ 51            "  set <назва> <значення> змінити налаштування\n"
+ 52            "  calibrate              запам'ятати поточне положення як опорне\n"
+ 53            "  reset                  повернути початкові налаштування\n"
+ 54            "  restart                перезапустити станцію";
+ 55   }
+ 56   return "Commands:\n"
+ 57          "  show                show settings\n"
+ 58          "  status              station and sensor state\n"
+ 59          "  set <name> <value>  change a setting\n"
+ 60          "  calibrate           use the current position as the reference\n"
+ 61          "  reset               restore default settings\n"
+ 62          "  restart             restart the station";
+ 63 }
+ 64 
+ 65 std::string settingsText(const Settings& settings) {
+ 66   std::string text = settings.isUkrainian() ? "Налаштування:" : "Settings:";
+ 67   for (const auto& item : TEXT_SETTINGS) {
+ 68     const std::string& value = settings.*item.field;
+ 69     text += std::string("\n  ") + item.name + " = " + (item.isSecret ? maskSecret(value) : value);
+ 70   }
+ 71   for (const auto& item : NUMERIC_SETTINGS) {
+ 72     text += std::string("\n  ") + item.name + " = " + std::to_string(settings.*item.field) + "  [" +
+ 73             std::to_string(item.minimum) + ".." + std::to_string(item.maximum) + "]";
+ 74   }
+ 75   return text;
+ 76 }
+ 77 
+ 78 std::optional<std::string> LineReader::add(char symbol) {
+ 79   if (symbol == '\n' || symbol == '\r') {
+ 80     if (line_.empty()) return std::nullopt;
+ 81     std::string complete;
+ 82     complete.swap(line_);
+ 83     return complete;
+ 84   }
+ 85   if (line_.size() < MAX_LINE_LENGTH) line_ += symbol;
+ 86   return std::nullopt;
+ 87 }
+
+А.7 Мережева задача (файл server_link.cpp)
+  1 #include "server_link.h"
+  2 
+  3 #include <Arduino.h>
+  4 #include <HTTPClient.h>
+  5 #include <NetworkClientSecure.h>
+  6 #include <WiFi.h>
+  7 #include <esp_crt_bundle.h>
+  8 #include <esp_task_wdt.h>
+  9 #include <mbedtls/ssl_ciphersuites.h>
+ 10 
+ 11 #include <optional>
+ 12 
+ 13 // Перелік кореневих сертифікатів, який входить до складу ESP-IDF
+ 14 extern const uint8_t CA_BUNDLE_START[] asm("_binary_x509_crt_bundle_start");
+ 15 extern const uint8_t CA_BUNDLE_END[] asm("_binary_x509_crt_bundle_end");
+ 16 
+ 17 namespace {
+ 18 constexpr uint32_t TASK_STACK_BYTES = 16384;  // TLS потребує великого стека
+ 19 constexpr UBaseType_t TASK_PRIORITY = 1;
+ 20 constexpr BaseType_t NETWORK_CORE = 0;
+ 21 constexpr UBaseType_t OUTGOING_CAPACITY = 1;  // станція чекає рішення щодо однієї події
+ 22 constexpr UBaseType_t INCOMING_CAPACITY = 8;
+ 23 
+ 24 constexpr uint32_t WIFI_TIMEOUT_MS = 15000;
+ 25 constexpr uint32_t WIFI_CHECK_MS = 100;
+ 26 constexpr uint32_t EVENT_WAIT_MS = 100;
+ 27 constexpr uint16_t HTTP_TIMEOUT_MS = 15000;
+ 28 constexpr unsigned long HANDSHAKE_TIMEOUT_S = 120;  // перевірка сертифіката в симуляторі повільна
+ 29 
+ 30 constexpr uint32_t WATCHDOG_TIMEOUT_MS = 180000;
+ 31 
+ 32 constexpr char CONFIG_PATH[] = "/api/devices/me/config";
+ 33 constexpr char EVENTS_PATH[] = "/api/events";
+ 34 constexpr char TIME_SERVER[] = "pool.ntp.org";
+ 35 
+ 36 /// З'єднання TLS із перевіркою сертифіката сервера за переліком кореневих сертифікатів ESP-IDF.
+ 37 class SecureClient : public NetworkClientSecure {
+ 38  public:
+ 39   /// Бібліотека ядра 3.x скидає цей параметр під час закриття з'єднання, тому його задають перед кожним новим.
+ 40   void prepare() {
+ 41     setCACertBundle(CA_BUNDLE_START, CA_BUNDLE_END - CA_BUNDLE_START);
+ 42     sslclient->bundle_attach_cb = configure;
+ 43   }
+ 44 
+ 45  private:
+ 46   static esp_err_t configure(void* config) {
+ 47     // Перевірка підписів ECDSA потребує в кілька разів більше обчислень, ніж RSA, для якого ESP32 має
+ 48     // апаратний прискорювач. У симуляторі вона тривала довше, ніж сервер чекає на відповідь
+ 49     static const int CIPHER_SUITES[] = {MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+ 50                                         MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, 0};
+ 51     mbedtls_ssl_conf_ciphersuites(static_cast<mbedtls_ssl_config*>(config), CIPHER_SUITES);
+ 52     return esp_crt_bundle_attach(config);
+ 53   }
+ 54 };
+ 55 
+ 56 /// Мережева задача: підключення до Wi-Fi, запит налаштувань і доставка подій.
+ 57 class NetworkTask {
+ 58  public:
+ 59   NetworkTask(const SettingsStore& store, QueueHandle_t outgoing, QueueHandle_t incoming)
+ 60       : store_(store), outgoing_(outgoing), incoming_(incoming) {}
+ 61 
+ 62   [[noreturn]] void run() {
+ 63     tls_.setHandshakeTimeout(HANDSHAKE_TIMEOUT_S);
+ 64     while (true) {
+ 65       const Settings settings = store_.current();
+ 66       if (!ensureWifi(settings)) {
+ 67         reportConnectionLost("Wi-Fi: " + settings.wifiSsid);
+ 68         continue;
+ 69       }
+ 70       if (pending_) {
+ 71         deliver(settings);
+ 72       } else if (configDue(settings)) {
+ 73         requestConfig(settings);
+ 74       }
+ 75       if (!pending_) waitForEvent();
+ 76     }
+ 77   }
+ 78 
+ 79  private:
+ 80   struct Response {
+ 81     int code;
+ 82     std::string body;
+ 83   };
+ 84 
+ 85   bool ensureWifi(const Settings& settings) {
+ 86     const bool sameNetwork = settings.wifiSsid == ssid_ && settings.wifiPassword == password_;
+ 87     if (sameNetwork && WiFi.status() == WL_CONNECTED) return true;
+ 88 
+ 89     ssid_ = settings.wifiSsid;
+ 90     password_ = settings.wifiPassword;
+ 91     tls_.stop();
+ 92     // Під час пошуку мережі модуль не приймає нових параметрів, тому попередню спробу спершу зупиняють
+ 93     WiFi.setAutoReconnect(false);
+ 94     WiFi.disconnect(true);
+ 95     WiFi.mode(WIFI_STA);
+ 96     WiFi.begin(ssid_.c_str(), password_.c_str());
+ 97     for (uint32_t waited = 0; waited < WIFI_TIMEOUT_MS; waited += WIFI_CHECK_MS) {
+ 98       if (WiFi.status() == WL_CONNECTED) {
+ 99         configTime(0, 0, TIME_SERVER);  // час потрібен лише для позначки події, тому очікування немає
+100         return true;
+101       }
+102       delay(WIFI_CHECK_MS);
+103     }
+104     return false;
+105   }
+106 
+107   bool configDue(const Settings& settings) const {
+108     const uint32_t periodMs = static_cast<uint32_t>(settings.pollS) * 1000;
+109     return !configRequested_ || millis() - configRequestedMs_ >= periodMs;
+110   }
+111 
+112   void requestConfig(const Settings& settings) {
+113     const Response response = request(settings, CONFIG_PATH, nullptr);
+114     configRequested_ = true;
+115     configRequestedMs_ = millis();
+116 
+117     auto message = std::make_unique<LinkMessage>();
+118     message->kind = LinkMessage::Kind::Config;
+119     if (response.code == HTTP_CODE_OK && parseConfig(response.body, message->config)) {
+120       post(std::move(message));
+121     } else {
+122       reportConnectionLost(describeFailure(response));
+123     }
+124   }
+125 
+126   void deliver(const Settings& settings) {
+127     const std::string body = buildEventBody(*pending_);
+128     const Response response = request(settings, EVENTS_PATH, &body);
+129 
+130     auto message = std::make_unique<LinkMessage>();
+131     message->kind = LinkMessage::Kind::EventDone;
+132     const DeliveryStatus status = classifyResponse(response.code);
+133     if (status == DeliveryStatus::Refused) {
+134       message->result = parseProblem(response.body, response.code);
+135     } else if (status == DeliveryStatus::Retry || !parseEventResult(response.body, message->result)) {
+136       scheduleRetry(describeFailure(response));
+137       return;
+138     }
+139     pending_.reset();
+140     attempt_ = 0;
+141     configRequested_ = false;  // після рішення сервера налаштування могли змінитися
+142     post(std::move(message));
+143   }
+144 
+145   void scheduleRetry(const std::string& error) {
+146     const float randomUnit = static_cast<float>(esp_random()) / static_cast<float>(UINT32_MAX);
+147     const uint32_t delayMs = retryDelayMs(attempt_++, randomUnit);
+148     auto message = std::make_unique<LinkMessage>();
+149     message->kind = LinkMessage::Kind::RetryScheduled;
+150     message->error = error;
+151     message->retryInMs = delayMs;
+152     post(std::move(message));
+153     delay(delayMs);
+154   }
+155 
+156   /// Виконує GET, якщо тіла немає, інакше POST. З'єднання TLS використовується повторно.
+157   Response request(const Settings& settings, const char* path, const std::string* body) {
+158     std::string url = settings.serverUrl;
+159     if (url.back() == '/') url.pop_back();
+160     // Відкрите з'єднання веде до попереднього сервера, тому після зміни адреси його треба закрити
+161     if (url != connectedUrl_) tls_.stop();
+162     connectedUrl_ = url;
+163     if (!tls_.connected()) tls_.prepare();
+164     http_.setReuse(true);
+165     http_.setTimeout(HTTP_TIMEOUT_MS);
+166     http_.setConnectTimeout(HTTP_TIMEOUT_MS);
+167     http_.setUserAgent("QuestStation/1.0");
+168     if (!http_.begin(tls_, (url + path).c_str())) return {HTTPC_ERROR_CONNECTION_REFUSED, ""};
+169     http_.addHeader("X-Device-Key", settings.deviceKey.c_str());
+170     http_.addHeader("Accept-Language", settings.isUkrainian() ? "uk" : "en-US");
+171     http_.addHeader("Content-Type", "application/json");
+172 
+173     Response response;
+174     response.code = body == nullptr ? http_.GET() : http_.POST(String(body->c_str()));
+175     if (response.code > 0) response.body = http_.getString().c_str();
+176     http_.end();
+177     return response;
+178   }
+179 
+180   std::string describeFailure(const Response& response) {
+181     if (response.code <= 0) {
+182       // HTTPClient повідомляє лише про відсутність з'єднання, а причину знає рівень TLS
+183       char details[100] = "";
+184       const int tlsCode = tls_.lastError(details, sizeof(details));
+185       const std::string error = HTTPClient::errorToString(response.code).c_str();
+186       return tlsCode == 0 ? error : error + ", TLS: " + details;
+187     }
+188     const EventResult problem = parseProblem(response.body, response.code);
+189     return problem.reasonText.empty() ? "HTTP " + std::to_string(response.code) : problem.reasonText;
+190   }
+191 
+192   void waitForEvent() {
+193     StationEvent* event = nullptr;
+194     if (xQueueReceive(outgoing_, &event, pdMS_TO_TICKS(EVENT_WAIT_MS)) == pdTRUE) pending_.reset(event);
+195   }
+196 
+197   void reportConnectionLost(const std::string& error) {
+198     auto message = std::make_unique<LinkMessage>();
+199     message->kind = LinkMessage::Kind::ConnectionLost;
+200     message->error = error;
+201     post(std::move(message));
+202   }
+203 
+204   void post(std::unique_ptr<LinkMessage> message) {
+205     LinkMessage* raw = message.release();
+206     xQueueSend(incoming_, &raw, portMAX_DELAY);
+207   }
+208 
+209   const SettingsStore& store_;
+210   QueueHandle_t outgoing_;
+211   QueueHandle_t incoming_;
+212   SecureClient tls_;
+213   HTTPClient http_;
+214   std::string ssid_;
+215   std::string password_;
+216   std::string connectedUrl_;
+217   std::unique_ptr<StationEvent> pending_;
+218   unsigned attempt_ = 0;
+219   bool configRequested_ = false;
+220   uint32_t configRequestedMs_ = 0;
+221 };
+222 
+223 /// Перевірка сертифіката в симуляторі займає ядро довше, ніж типові 5 с сторожового таймера,
+224 /// і він перезапускав станцію. Довший час зберігає захист від справжнього зависання.
+225 void extendWatchdog() {
+226   esp_task_wdt_config_t config = {};
+227   config.timeout_ms = WATCHDOG_TIMEOUT_MS;
+228   config.idle_core_mask = 1U << NETWORK_CORE;
+229   config.trigger_panic = true;
+230   esp_task_wdt_reconfigure(&config);
+231 }
+232 }  // namespace
+233 
+234 void ServerLink::begin(const SettingsStore& store) {
+235   outgoing_ = xQueueCreate(OUTGOING_CAPACITY, sizeof(StationEvent*));
+236   incoming_ = xQueueCreate(INCOMING_CAPACITY, sizeof(LinkMessage*));
+237   extendWatchdog();
+238   // Задача працює до вимкнення станції, тому об'єкт не видаляється
+239   auto* task = new NetworkTask(store, static_cast<QueueHandle_t>(outgoing_), static_cast<QueueHandle_t>(incoming_));
+240   xTaskCreatePinnedToCore([](void* argument) { static_cast<NetworkTask*>(argument)->run(); }, "network",
+241                           TASK_STACK_BYTES, task, TASK_PRIORITY, nullptr, NETWORK_CORE);
+242 }
+243 
+244 void ServerLink::send(const StationEvent& event) {
+245   auto* copy = new StationEvent(event);
+246   xQueueSend(static_cast<QueueHandle_t>(outgoing_), &copy, portMAX_DELAY);
+247 }
+248 
+249 std::unique_ptr<LinkMessage> ServerLink::receive() {
+250   LinkMessage* message = nullptr;
+251   xQueueReceive(static_cast<QueueHandle_t>(incoming_), &message, 0);
+252   return std::unique_ptr<LinkMessage>(message);
+253 }
+
+А.8 Основний цикл (файл sketch.ino)
+  1 // IoT-станція програмної системи для організації та проведення квестів.
+  2 // Розпізнає дії гравців з реквізитом і надсилає їх серверу. Команда консолі help показує довідку.
+  3 
+  4 #include <time.h>
+  5 
+  6 #include <memory>
+  7 
+  8 #include "board.h"
+  9 #include "config.h"
+ 10 #include "console.h"
+ 11 #include "server_link.h"
+ 12 #include "settings_store.h"
+ 13 #include "signal_processing.h"
+ 14 #include "station_controller.h"
+ 15 
+ 16 namespace {
+ 17 SettingsStore store;
+ 18 Settings settings;  // копія для основного циклу, щоб не блокувати м'ютекс для кожного виміру
+ 19 Sensors sensors;
+ 20 Indicator indicator;
+ 21 ServerLink serverLink;
+ 22 LineReader lineReader;
+ 23 
+ 24 Debouncer boxOpen;
+ 25 Debouncer buttonPressed;
+ 26 TiltDetector tiltDetector;
+ 27 std::unique_ptr<Calibrator> calibrator;  // існує лише під час калібрування
+ 28 std::unique_ptr<StationController> controller;
+ 29 
+ 30 bool hasAccelerometer = false;
+ 31 StationState shownState = StationState::Offline;
+ 32 std::string lastError;
+ 33 
+ 34 /// Вибирає текст мовою станції.
+ 35 const char* text(const char* ukrainian, const char* english) { return settings.isUkrainian() ? ukrainian : english; }
+ 36 
+ 37 const char* stateText(StationState state) {
+ 38   switch (state) {
+ 39     case StationState::Offline:
+ 40       return text("немає зв'язку із сервером", "no connection to the server");
+ 41     case StationState::NotReady:
+ 42       return text("станцію не прив'язано або сесія не триває", "not bound or the session is not running");
+ 43     case StationState::WaitingTeam:
+ 44       return text("очікування команди", "waiting for a team");
+ 45     case StationState::Collecting:
+ 46       return text("завдання розпочато, виконуйте дії", "task started, perform the actions");
+ 47     case StationState::Sending:
+ 48       return text("перевірка на сервері", "checking on the server");
+ 49   }
+ 50   return "";
+ 51 }
+ 52 
+ 53 /// Поточний час UTC у форматі ISO 8601 або порожній рядок, якщо годинник ще не синхронізовано.
+ 54 std::string currentTimeUtc() {
+ 55   constexpr time_t FIRST_VALID_TIME = 1767225600;  // 2026-01-01
+ 56   const time_t now = time(nullptr);
+ 57   if (now < FIRST_VALID_TIME) return "";
+ 58   tm parts;
+ 59   gmtime_r(&now, &parts);
+ 60   char buffer[24];
+ 61   strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &parts);
+ 62   return buffer;
+ 63 }
+ 64 
+ 65 void startCalibration() {
+ 66   calibrator = std::make_unique<Calibrator>();
+ 67   Serial.println(text("Калібрування: не рухайте реквізит", "Calibration: keep the prop still"));
+ 68 }
+ 69 
+ 70 void continueCalibration(const Vector3& sample) {
+ 71   const Calibrator::Status status = calibrator->add(sample);
+ 72   if (status == Calibrator::Status::Collecting) return;
+ 73   if (status == Calibrator::Status::Unstable) {
+ 74     Serial.println(text("Реквізит рухався, калібрування повторюється", "The prop moved, calibration restarts"));
+ 75     startCalibration();
+ 76     return;
+ 77   }
+ 78   const Vector3 reference = calibrator->mean();
+ 79   tiltDetector.setReference(reference);
+ 80   store.saveReference(reference);
+ 81   Serial.printf(text("Опорне положення: (%.2f; %.2f; %.2f) g, відхилення %.3f g\n",
+ 82                      "Reference position: (%.2f, %.2f, %.2f) g, deviation %.3f g\n"),
+ 83                 reference.x, reference.y, reference.z, calibrator->deviation());
+ 84   calibrator.reset();
+ 85 }
+ 86 
+ 87 void handleAction(Action action, uint32_t now) {
+ 88   if (!controller->onAction(action, now)) {
+ 89     Serial.printf(text("Дію %s не враховано: %s\n", "Action %s ignored: %s\n"), actionName(action),
+ 90                   stateText(controller->state()));
+ 91     return;
+ 92   }
+ 93   indicator.signalAction();
+ 94   Serial.printf(text("Дія: %s. Послідовність: %s\n", "Action: %s. Sequence: %s\n"), actionName(action),
+ 95                 controller->collectedSequence().c_str());
+ 96   if (const auto event = controller->takeEvent(currentTimeUtc())) {
+ 97     Serial.printf(text("Надсилання події %s\n", "Sending event %s\n"), event->idempotencyKey.c_str());
+ 98     serverLink.send(*event);
+ 99   }
+100 }
+101 
+102 void readSensors(uint32_t now) {
+103   const auto debounceMs = static_cast<uint32_t>(settings.debounceMs);
+104   if (boxOpen.update(sensors.isBoxOpen(), now, debounceMs) && boxOpen.state()) handleAction(Action::Open, now);
+105   if (buttonPressed.update(sensors.isButtonPressed(), now, debounceMs) && buttonPressed.state())
+106     handleAction(Action::Press, now);
+107 
+108   if (!hasAccelerometer) return;
+109   const auto acceleration = sensors.readAcceleration();
+110   if (!acceleration) return;
+111   if (calibrator) {
+112     continueCalibration(*acceleration);
+113     return;
+114   }
+115   const TiltDetector::Parameters parameters{static_cast<float>(settings.tiltDegrees),
+116                                             static_cast<uint32_t>(settings.tiltHoldMs),
+117                                             static_cast<float>(settings.filterMs)};
+118   if (tiltDetector.update(*acceleration, now, SAMPLE_PERIOD_MS, parameters)) handleAction(Action::Tilt, now);
+119 }
+120 
+121 void showResult(const EventResult& result, uint32_t now) {
+122   indicator.signalResult(result.accepted, now);
+123   if (result.accepted) {
+124     Serial.printf(text("Сервер зарахував завдання: +%d балів\n", "The server accepted the task: +%d points\n"),
+125                   result.points);
+126   } else {
+127     const std::string& reason = result.reasonText.empty() ? result.reason : result.reasonText;
+128     Serial.printf(text("Сервер відхилив подію: %s\n", "The server rejected the event: %s\n"), reason.c_str());
+129   }
+130 }
+131 
+132 void showError(const std::string& error) {
+133   if (error == lastError) return;  // та сама помилка виводиться один раз
+134   lastError = error;
+135   Serial.printf(text("Помилка зв'язку: %s\n", "Connection error: %s\n"), error.c_str());
+136 }
+137 
+138 void readMessages(uint32_t now) {
+139   while (const auto message = serverLink.receive()) {
+140     switch (message->kind) {
+141       case LinkMessage::Kind::Config:
+142         lastError.clear();
+143         controller->onConfig(message->config);
+144         break;
+145       case LinkMessage::Kind::ConnectionLost:
+146         controller->onConnectionLost();
+147         showError(message->error);
+148         break;
+149       case LinkMessage::Kind::EventDone:
+150         controller->onEventResult(message->result);
+151         showResult(message->result, now);
+152         break;
+153       case LinkMessage::Kind::RetryScheduled:
+154         Serial.printf(text("Подію не доставлено (%s), повтор через %.1f с\n", "Not delivered (%s), retry in %.1f s\n"),
+155                       message->error.c_str(), message->retryInMs / 1000.0F);
+156         break;
+157     }
+158   }
+159 }
+160 
+161 void showStatus() {
+162   const StationConfig& config = controller->config();
+163   Serial.printf(text("Стан: %s\nСтанція: %s\n", "State: %s\nStation: %s\n"), stateText(controller->state()),
+164                 config.stationTitle.empty() ? "-" : config.stationTitle.c_str());
+165   Serial.printf(text("Скриньку %s, кнопку %s, кут нахилу %.1f°\n", "Box %s, button %s, tilt angle %.1f°\n"),
+166                 boxOpen.state() ? text("відкрито", "open") : text("закрито", "closed"),
+167                 buttonPressed.state() ? text("натиснуто", "pressed") : text("відпущено", "released"),
+168                 tiltDetector.angleDegrees());
+169 }
+170 
+171 void changeSetting(const ConsoleCommand& command) {
+172   Settings changed = settings;
+173   switch (applySetting(changed, command.name, command.value)) {
+174     case SetStatus::Changed:
+175       store.save(changed);
+176       settings = changed;
+177       lastError.clear();  // з новими налаштуваннями помилку, якщо вона повториться, слід показати знову
+178       Serial.printf(text("Збережено: %s\n", "Saved: %s\n"), command.name.c_str());
+179       break;
+180     case SetStatus::UnknownName:
+181       Serial.printf(text("Невідоме налаштування: %s\n", "Unknown setting: %s\n"), command.name.c_str());
+182       break;
+183     case SetStatus::InvalidValue:
+184       Serial.printf(text("Неприпустиме значення для %s\n", "Invalid value for %s\n"), command.name.c_str());
+185       break;
+186   }
+187 }
+188 
+189 void execute(const ConsoleCommand& command) {
+190   switch (command.type) {
+191     case ConsoleCommand::Type::Help:
+192       Serial.println(helpText(settings).c_str());
+193       break;
+194     case ConsoleCommand::Type::Show:
+195       Serial.println(settingsText(settings).c_str());
+196       break;
+197     case ConsoleCommand::Type::Status:
+198       showStatus();
+199       break;
+200     case ConsoleCommand::Type::Set:
+201       changeSetting(command);
+202       break;
+203     case ConsoleCommand::Type::Calibrate:
+204       if (hasAccelerometer) startCalibration();
+205       break;
+206     case ConsoleCommand::Type::Reset:
+207       store.reset();
+208       settings = store.current();
+209       Serial.println(text("Початкові налаштування відновлено", "Default settings restored"));
+210       if (hasAccelerometer) startCalibration();
+211       break;
+212     case ConsoleCommand::Type::Restart:
+213       ESP.restart();
+214       break;
+215     case ConsoleCommand::Type::Unknown:
+216       Serial.println(text("Невідома команда. Введіть help", "Unknown command. Type help"));
+217       break;
+218   }
+219 }
+220 
+221 void readConsole() {
+222   while (Serial.available() > 0) {
+223     if (const auto line = lineReader.add(static_cast<char>(Serial.read()))) execute(parseCommand(*line));
+224   }
+225 }
+226 
+227 void showStateChange() {
+228   const StationState state = controller->state();
+229   if (state == shownState) return;
+230   shownState = state;
+231   Serial.printf(text("Стан: %s\n", "State: %s\n"), stateText(state));
+232 }
+233 }  // namespace
+234 
+235 void setup() {
+236   Serial.begin(115200);
+237   store.begin();
+238   settings = store.current();
+239   controller = std::make_unique<StationController>(esp_random());
+240 
+241   indicator.begin();
+242   hasAccelerometer = sensors.begin();
+243   // Початкове положення контактів не вважається дією гравця
+244   boxOpen = Debouncer(sensors.isBoxOpen());
+245   buttonPressed = Debouncer(sensors.isButtonPressed());
+246 
+247   Serial.println(text("IoT-станція квесту. Команда help показує довідку", "Quest IoT station. Type help for commands"));
+248   if (!hasAccelerometer) {
+249     Serial.println(text("Акселерометр не відповідає", "The accelerometer does not respond"));
+250   } else if (const auto reference = store.loadReference()) {
+251     tiltDetector.setReference(*reference);
+252   } else {
+253     startCalibration();
+254   }
+255   serverLink.begin(store);
+256 }
+257 
+258 void loop() {
+259   static TickType_t lastWake = xTaskGetTickCount();
+260   vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(SAMPLE_PERIOD_MS));
+261 
+262   const uint32_t now = millis();
+263   readConsole();
+264   readMessages(now);
+265   readSensors(now);
+266   if (controller->resetIfIdle(now, static_cast<uint32_t>(settings.sequenceTimeoutS) * 1000))
+267     Serial.println(text("Занадто довга пауза, почніть спочатку", "The pause was too long, start again"));
+268   showStateChange();
+269   indicator.update(controller->state(), now);
+270 }
